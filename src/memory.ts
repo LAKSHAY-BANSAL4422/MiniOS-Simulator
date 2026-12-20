@@ -1,0 +1,15 @@
+﻿import {experiment,table,choices,ints,metrics} from './experiment.js';
+const names=['First Fit','Best Fit','Worst Fit'];
+type Stat={success:number,failed:number,free:number,largest:number,holes:number,internal:number,used:number};
+type Step=Stat&{pid:number,accepted:number,map:number[][]};
+type Result={steps:Step[],compare:Stat[]};
+export function mount(root:HTMLElement,_id:string){
+ const el=(k:string)=>root.querySelector<HTMLInputElement>('#'+k)!;
+ const form='<div class="toolbar">'+choices('mem-policy','Allocation policy',names)+choices('fixed','Partition model',['Split variable partitions','Fixed partitions'])+choices('compact','After allocation',['Leave memory in place','Compact variable partitions'])+'</div><label>Initial free partitions (KiB)<textarea id="blocks" rows="2">100 500 200 300 600</textarea></label><label>Process sizes in allocation order (KiB)<textarea id="sizes" rows="2">212 417 112 426</textarea></label><p class="muted">The partition sizes set total memory. Each initial partition is a separate allocation region. Compaction relocates variable allocations and combines free regions.</p>';
+ return experiment<Result>(root,{id:'memory',title:'Partition allocation',working:'First Fit uses the first suitable region, Best Fit chooses the smallest suitable region, and Worst Fit chooses the largest. Equal-sized candidates use the lowest address.',form,
+ serialize:()=>{const blocks=ints(el('blocks').value),sizes=ints(el('sizes').value);if(+el('fixed').value&&+el('compact').value)throw Error('Select variable partitions to enable compaction.');return [el('mem-policy').value,el('fixed').value,el('compact').value,blocks.length,...blocks,sizes.length,...sizes].join(' ')},
+ steps:r=>r.steps.length-1,
+ view:(r,i)=>{const s=r.steps[i],total=s.map.reduce((n,b)=>n+b[1],0);return '<h3>Memory map · '+total+' KiB</h3><div class="memory-map">'+s.map.map(([a,n,p])=>'<span class="'+(p?'allocated':'')+'" style="flex:'+n+' 1 0" title="'+(p?'P'+p:'Free')+' · addresses '+a+'–'+(a+n-1)+' KiB">'+(p?'P'+p:'Free')+'</span>').join('')+'</div><p>'+(s.pid===0?'All partitions are available.':s.pid===-1?'Compaction moved allocations to the lowest addresses and merged the free space.':'P'+s.pid+(s.accepted?' obtained a partition.':' could not fit into any available partition.'))+'</p>'+metrics([['Total free',s.free+' KiB'],['Largest free region',s.largest+' KiB'],['Free regions',s.holes],['Internal waste',s.internal+' KiB']])+table(['Owner','Start (KiB)','End (KiB)','Region size','Process size'],s.map.map(([a,n,p,u])=>[p?'P'+p:'Free',a,a+n-1,n,u||'—']));},
+ comparison:r=>table(['Policy','Allocated','Failed','Free KiB','Outside largest hole¹','Internal waste','Payload utilization'],r.compare.map((s,i)=>[names[i],s.success,s.failed,s.free,s.free-s.largest,s.internal,(100*s.used/(s.used+s.free+s.internal)).toFixed(1)+'%']))+'<p class="muted">¹ Free space outside the largest free region measures how dispersed free memory is. Internal waste counts unused space inside assigned fixed partitions. Each allocation scans at most all current regions.</p>',
+ clear:()=>{el('blocks').value='';el('sizes').value=''}});
+}
